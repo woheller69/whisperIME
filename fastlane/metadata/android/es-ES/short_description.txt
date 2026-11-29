@@ -1,0 +1,1 @@
+Reconocimiento de voz basado en Whisper
