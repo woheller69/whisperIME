@@ -1,0 +1,19 @@
+Whisper és un mètode d'entrada de text (IME) amb reconeixement de veu basat en Whisper.
+
+Pot funcionar com a aplicació independent i també ofereix un IME que, per exemple, es pot activar mitjançant el botó del micròfon de <a href="https://f-droid.org/packages/helium314.keyboard/">HeliBoard</a>.
+
+En iniciar-se per primera vegada, cal baixar els models Whisper de Hugging Face.
+Aquest és l'únic ús que es fa del permís d'accés a Internet.
+
+El reconeixement de veu funciona completament sense connexió a Internet.
+
+Com a aplicació independent, Whisper també pot traduir a l'anglès qualsevol idioma compatible.
+
+Per treure el màxim profit de Whisper:
+
+<ul>
+<li>Mantén premut el botó mentre parles.</li>
+<li>Fes una breu pausa abans de començar a parlar.</li>
+<li>Parla clarament, amb un volum prou alt i a un ritme moderat.</li>
+<li>Tingues en compte que cada enregistrament té un límit de 30 segons.</li>
+</ul>

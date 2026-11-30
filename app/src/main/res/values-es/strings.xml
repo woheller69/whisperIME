@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Whisper</string>
+    <string name="voice_input">Entrada de voz Whisper</string>
+    <string name="need_record_audio_permission">No se ha concedido el permiso RECORD_AUDIO</string>
+    <string name="error_download">Error de descarga</string>
+    <string name="download_model">Descargar modelo</string>
+    <string name="download_model_text">\nDescargar modelos Whisper de Hugging Face (~435 MB)</string>
+    <string name="select_model">Modelo:</string>
+    <string name="status">Estado:</string>
+    <string name="append">Añadir:</string>
+    <string name="translate">Traducir al inglés:</string>
+    <string name="copy_to_clipboard">Copiar</string>
+    <string name="info">Información</string>
+    <string name="processing">Procesando…</string>
+    <string name="start">INICIAR</string>
+    <string name="dialog_StarOnGitHub">¿Te gusta esta aplicación? ¡Dale una estrella en GitHub o invita al desarrollador a un café mediante PayPal!</string>
+    <string name="dialog_Later_button">Quizás más tarde</string>
+    <string name="please_wait">Espera, por favor…</string>
+    <string name="exit_button">Salir</string>
+    <string name="record_button">Grabar</string>
+    <string name="return_button">Volver</string>
+    <string name="delete_button">Eliminar</string>
+    <string name="model_output">Resultado del modelo</string>
+    <string name="processing_done">Procesamiento completado en\u2009</string>
+    <string name="language">Idioma:</string>
+    <string name="multi_lingual_slow">Multilingüe, lento</string>
+    <string name="english_only_fast">Solo inglés, rápido</string>
+    <string name="multi_lingual_fast">Multilingüe, rápido</string>
+    <string name="mode_transcription">transcripción</string>
+    <string name="mode_translation">traducción</string>
+    <string name="instructions">Mantén pulsado el botón del micrófono mientras hablas.</string>
+    <string name="update">ACTUALIZAR</string>
+    <string name="simple_chinese">Chino simplificado:</string>
+    <string name="text_to_speech">Conversión de texto a voz:</string>
+    <string name="tts_language_not_supported">TTS: Idioma no compatible</string>
+    <string name="tts_initialization_failed">TTS: Error de inicialización</string>
+    <string name="auto_button">modo automático</string>
+    <string name="error_no_input">No se ha recibido ninguna entrada de voz</string>
+    <string name="auto_lang">Detectar idioma</string>
+</resources>
