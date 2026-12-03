@@ -117,6 +117,9 @@ public class WhisperRecognitionService extends RecognitionService {
                             callback.error(ERROR_SPEECH_TIMEOUT);
                             return;
                         }
+                        // Report the end of speech as soon as VAD detected it, not only with the
+                        // result, so callers can stop listening while we transcribe
+                        if (!recognitionCancelled) callback.endOfSpeech();
                     } catch (RemoteException e) {
                         throw new RuntimeException(e);
                     }
@@ -186,7 +189,6 @@ public class WhisperRecognitionService extends RecognitionService {
                 if (whisperResult.getResult().trim().length() > 0){
                     Log.d(TAG, whisperResult.getResult().trim());
                     try {
-                        callback.endOfSpeech();
                         deinitModel();
                         Bundle results = new Bundle();
                         ArrayList<String> resultList = new ArrayList<>();
