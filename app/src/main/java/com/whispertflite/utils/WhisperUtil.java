@@ -27,6 +27,19 @@ public class WhisperUtil {
     public static final int WHISPER_HOP_LENGTH = 160;
     public static final int WHISPER_CHUNK_SIZE = 30;
 
+    // cos/sin of 2*PI*i/WHISPER_N_FFT. fft() only splits WHISPER_N_FFT into divisors of it, so
+    // every angle it needs is a multiple of 2*PI/WHISPER_N_FFT and can be looked up here.
+    private static final float[] COS_TABLE = new float[WHISPER_N_FFT];
+    private static final float[] SIN_TABLE = new float[WHISPER_N_FFT];
+
+    static {
+        for (int i = 0; i < WHISPER_N_FFT; i++) {
+            double angle = 2 * Math.PI * i / WHISPER_N_FFT;
+            COS_TABLE[i] = (float) cos(angle);
+            SIN_TABLE[i] = (float) sin(angle);
+        }
+    }
+
     private final WhisperVocab vocab = new WhisperVocab();
     private final WhisperFilter filters = new WhisperFilter();
     private final WhisperMel mel = new WhisperMel();
@@ -262,21 +275,24 @@ public class WhisperUtil {
         return mel.data;
     }
 
+    // input.length must divide WHISPER_N_FFT, see COS_TABLE
     private void dft(float[] input, float[] output) {
         int inSize = input.length;
+        int step = WHISPER_N_FFT / inSize;
         for (int k = 0; k < inSize; k++) {
             float re = 0.0f;
             float im = 0.0f;
             for (int n = 0; n < inSize; n++) {
-                float angle = (float) (2 * Math.PI * k * n / inSize);
-                re += input[n] * cos(angle);
-                im -= input[n] * sin(angle);
+                int index = (k * n % inSize) * step; // angle 2*PI*k*n/inSize, reduced to [0, 2*PI)
+                re += input[n] * COS_TABLE[index];
+                im -= input[n] * SIN_TABLE[index];
             }
             output[k * 2 + 0] = re;
             output[k * 2 + 1] = im;
         }
     }
 
+    // input.length must divide WHISPER_N_FFT, see COS_TABLE
     private void fft(float[] input, float[] output) {
         int inSize = input.length;
         if (inSize == 1) {
@@ -310,10 +326,10 @@ public class WhisperUtil {
 
         fft(even, evenFft);
         fft(odd, oddFft);
+        int step = WHISPER_N_FFT / inSize;
         for (int k = 0; k < inSize / 2; k++) {
-            float theta = (float) (2 * Math.PI * k / inSize);
-            float re = (float) cos(theta);
-            float im = (float) -sin(theta);
+            float re = COS_TABLE[k * step];  // angle 2*PI*k/inSize
+            float im = -SIN_TABLE[k * step];
             float reOdd = oddFft[2 * k + 0];
             float imOdd = oddFft[2 * k + 1];
             output[2 * k + 0] = evenFft[2 * k + 0] + re * reOdd - im * imOdd;
