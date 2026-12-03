@@ -1,5 +1,6 @@
 package com.whispertflite;
 
+import static android.speech.SpeechRecognizer.ERROR_AUDIO;
 import static android.speech.SpeechRecognizer.ERROR_CLIENT;
 import static android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS;
 import static android.speech.SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE;
@@ -12,6 +13,7 @@ import static com.whispertflite.MainActivity.MULTI_LINGUAL_TOP_WORLD_SLOW;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.media.AudioFormat;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -35,10 +37,12 @@ import com.whispertflite.utils.HapticFeedback;
 import com.whispertflite.utils.InputLang;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 
 public class WhisperRecognitionService extends RecognitionService {
     private static final String TAG = "WhisperRecognitionService";
+    public static final String PREF_ACCEPT_AUDIO_SOURCE = "recognitionServiceAcceptAudioSource";
     private Recorder mRecorder = null;
     private Whisper mWhisper = null;
     private File sdcardDataFolder = null;
@@ -52,20 +56,33 @@ public class WhisperRecognitionService extends RecognitionService {
     protected void onStartListening(Intent recognizerIntent, Callback callback) {
         speechStarted = false;
         String targetLang = recognizerIntent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE);
-        ParcelFileDescriptor audioExtra = recognizerIntent.getParcelableExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE);
-        if (audioExtra != null) {
-            Log.w(TAG, "EXTRA_AUDIO_SOURCE not supported");
+        sp = PreferenceManager.getDefaultSharedPreferences(this);
+        // Optional: the caller records itself and streams the audio to us
+        ParcelFileDescriptor audioSource = recognizerIntent.getParcelableExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE);
+        if (audioSource != null && !sp.getBoolean(PREF_ACCEPT_AUDIO_SOURCE, false)) {
+            // Off by default: rejecting lets apps like Duolingo fall back to their own, faster recognition.
+            // Leave audioSource untouched, exactly as before this option existed.
+            Log.w(TAG, "EXTRA_AUDIO_SOURCE not enabled in settings");
             try {
-                callback.error(SpeechRecognizer.ERROR_CLIENT); // or define a custom error code
+                callback.error(ERROR_CLIENT);
                 new Handler(Looper.getMainLooper()).post(() ->
                         Toast.makeText(this, "EXTRA_AUDIO_SOURCE not supported", Toast.LENGTH_SHORT).show()
                 );
             } catch (RemoteException e) {
                 throw new RuntimeException(e);
             }
-            return; // Stop further processing
+            return;
         }
-        sp = PreferenceManager.getDefaultSharedPreferences(this);
+        if (audioSource != null && !isSupportedAudioSourceFormat(recognizerIntent)) {
+            Log.w(TAG, "EXTRA_AUDIO_SOURCE format not supported, expected 16 kHz mono PCM 16 bit");
+            closeQuietly(audioSource);
+            try {
+                callback.error(ERROR_AUDIO);
+            } catch (RemoteException e) {
+                throw new RuntimeException(e);
+            }
+            return;
+        }
         String langCode = sp.getString("recognitionServiceLanguage", "auto");
         int langToken = InputLang.getIdForLanguage(InputLang.getLangList(),langCode);
         Log.d(TAG,"default langToken " + langToken);
@@ -78,12 +95,13 @@ public class WhisperRecognitionService extends RecognitionService {
             Log.d(TAG,"StartListening, no language specified");
         }
 
-        checkRecordPermission(callback);
+        if (audioSource == null) checkRecordPermission(callback);
 
         sdcardDataFolder = this.getExternalFilesDir(null);
         selectedTfliteFile = new File(sdcardDataFolder, sp.getString("recognitionServiceModelName", MULTI_LINGUAL_TOP_WORLD_SLOW));
 
         if (!selectedTfliteFile.exists()) {
+            closeQuietly(audioSource);
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     callback.error(ERROR_LANGUAGE_UNAVAILABLE);
@@ -114,6 +132,9 @@ public class WhisperRecognitionService extends RecognitionService {
                             callback.error(ERROR_SPEECH_TIMEOUT);
                             return;
                         }
+                        // Report the end of speech as soon as VAD detected it, not only with the
+                        // result, so callers can stop listening while we transcribe
+                        if (!recognitionCancelled) callback.endOfSpeech();
                     } catch (RemoteException e) {
                         throw new RuntimeException(e);
                     }
@@ -129,12 +150,15 @@ public class WhisperRecognitionService extends RecognitionService {
 
             if (!mWhisper.isInProgress()) {
                 HapticFeedback.vibrate(this);
+                mRecorder.setAudioSource(audioSource);
                 startRecording();
                 try {
                     callback.readyForSpeech(new Bundle());
                 } catch (RemoteException e) {
                     throw new RuntimeException(e);
                 }
+            } else {
+                closeQuietly(audioSource);
             }
         }
 
@@ -180,7 +204,6 @@ public class WhisperRecognitionService extends RecognitionService {
                 if (whisperResult.getResult().trim().length() > 0){
                     Log.d(TAG, whisperResult.getResult().trim());
                     try {
-                        callback.endOfSpeech();
                         deinitModel();
                         Bundle results = new Bundle();
                         ArrayList<String> resultList = new ArrayList<>();
@@ -240,6 +263,22 @@ public class WhisperRecognitionService extends RecognitionService {
         if (mWhisper != null) {
             mWhisper.unloadModel();
             mWhisper = null;
+        }
+    }
+
+    private static boolean isSupportedAudioSourceFormat(Intent intent) {
+        // Defaults as documented for RecognizerIntent.EXTRA_AUDIO_SOURCE
+        return intent.getIntExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT) == AudioFormat.ENCODING_PCM_16BIT
+                && intent.getIntExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, Recorder.SAMPLE_RATE_HZ) == Recorder.SAMPLE_RATE_HZ
+                && intent.getIntExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1) == 1;
+    }
+
+    private static void closeQuietly(ParcelFileDescriptor source) {
+        if (source == null) return;
+        try {
+            source.close();
+        } catch (IOException e) {
+            Log.w(TAG, "Closing audio source failed", e);
         }
     }
 
