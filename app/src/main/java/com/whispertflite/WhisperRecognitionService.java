@@ -42,6 +42,7 @@ import java.util.ArrayList;
 
 public class WhisperRecognitionService extends RecognitionService {
     private static final String TAG = "WhisperRecognitionService";
+    public static final String PREF_ACCEPT_AUDIO_SOURCE = "recognitionServiceAcceptAudioSource";
     private Recorder mRecorder = null;
     private Whisper mWhisper = null;
     private File sdcardDataFolder = null;
@@ -55,8 +56,23 @@ public class WhisperRecognitionService extends RecognitionService {
     protected void onStartListening(Intent recognizerIntent, Callback callback) {
         speechStarted = false;
         String targetLang = recognizerIntent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE);
+        sp = PreferenceManager.getDefaultSharedPreferences(this);
         // Optional: the caller records itself and streams the audio to us
         ParcelFileDescriptor audioSource = recognizerIntent.getParcelableExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE);
+        if (audioSource != null && !sp.getBoolean(PREF_ACCEPT_AUDIO_SOURCE, false)) {
+            // Off by default: rejecting lets apps like Duolingo fall back to their own, faster recognition
+            Log.w(TAG, "EXTRA_AUDIO_SOURCE not enabled in settings");
+            closeQuietly(audioSource);
+            try {
+                callback.error(ERROR_CLIENT);
+                new Handler(Looper.getMainLooper()).post(() ->
+                        Toast.makeText(this, "EXTRA_AUDIO_SOURCE not supported", Toast.LENGTH_SHORT).show()
+                );
+            } catch (RemoteException e) {
+                throw new RuntimeException(e);
+            }
+            return;
+        }
         if (audioSource != null && !isSupportedAudioSourceFormat(recognizerIntent)) {
             Log.w(TAG, "EXTRA_AUDIO_SOURCE format not supported, expected 16 kHz mono PCM 16 bit");
             closeQuietly(audioSource);
@@ -67,7 +83,6 @@ public class WhisperRecognitionService extends RecognitionService {
             }
             return;
         }
-        sp = PreferenceManager.getDefaultSharedPreferences(this);
         String langCode = sp.getString("recognitionServiceLanguage", "auto");
         int langToken = InputLang.getIdForLanguage(InputLang.getLangList(),langCode);
         Log.d(TAG,"default langToken " + langToken);
