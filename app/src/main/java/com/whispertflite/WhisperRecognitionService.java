@@ -60,9 +60,9 @@ public class WhisperRecognitionService extends RecognitionService {
         // Optional: the caller records itself and streams the audio to us
         ParcelFileDescriptor audioSource = recognizerIntent.getParcelableExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE);
         if (audioSource != null && !sp.getBoolean(PREF_ACCEPT_AUDIO_SOURCE, false)) {
-            // Off by default: rejecting lets apps like Duolingo fall back to their own, faster recognition
+            // Off by default: rejecting lets apps like Duolingo fall back to their own, faster recognition.
+            // Leave audioSource untouched, exactly as before this option existed.
             Log.w(TAG, "EXTRA_AUDIO_SOURCE not enabled in settings");
-            closeQuietly(audioSource);
             try {
                 callback.error(ERROR_CLIENT);
                 new Handler(Looper.getMainLooper()).post(() ->

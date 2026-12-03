@@ -32,7 +32,7 @@ public class WhisperEngineJava implements WhisperEngine {
     private final WhisperUtil mWhisperUtil = new WhisperUtil();
 
     private final Context mContext;
-    private boolean mIsInitialized = false;
+    private volatile boolean mIsInitialized = false;
     private Interpreter mInterpreter = null;
 
     public WhisperEngineJava(Context context) {
@@ -62,14 +62,21 @@ public class WhisperEngineJava implements WhisperEngine {
 
     }
 
-    // Unload the model by closing the interpreter
+    // Unload the model by closing the interpreter. A running inference is cancelled; the
+    // interpreter is closed only after it has returned (Whisper runs it synchronized on this
+    // engine), on a background thread so the caller (e.g. the main thread) is not blocked.
     @Override
     public void deinitialize() {
-        if (mInterpreter != null) {
-            mInterpreter.setCancelled(true);
-            mInterpreter.close();
-            mInterpreter = null; // Optional: Set to null to avoid accidental reuse
-        }
+        mIsInitialized = false;
+        Interpreter interpreter = mInterpreter;
+        if (interpreter == null) return;
+        interpreter.setCancelled(true);
+        new Thread(() -> {
+            synchronized (this) {
+                interpreter.close();
+                mInterpreter = null;
+            }
+        }, "whisper-deinitialize").start();
     }
 
     @Override
