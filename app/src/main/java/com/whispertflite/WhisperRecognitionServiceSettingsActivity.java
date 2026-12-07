@@ -136,6 +136,14 @@ public class WhisperRecognitionServiceSettingsActivity extends AppCompatActivity
             editor.apply();
         });
 
+        CheckBox acceptAudioSource = findViewById(R.id.accept_audio_source);
+        acceptAudioSource.setChecked(sp.getBoolean(WhisperRecognitionService.PREF_ACCEPT_AUDIO_SOURCE, false));
+        acceptAudioSource.setOnCheckedChangeListener((compoundButton, isChecked) -> {
+            SharedPreferences.Editor editor = sp.edit();
+            editor.putBoolean(WhisperRecognitionService.PREF_ACCEPT_AUDIO_SOURCE, isChecked);
+            editor.apply();
+        });
+
         checkPermissions();
 
     }

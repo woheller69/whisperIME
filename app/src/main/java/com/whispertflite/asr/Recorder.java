@@ -7,6 +7,11 @@ import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
+import android.os.ParcelFileDescriptor;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
+import android.system.StructPollfd;
 import android.util.Log;
 
 import androidx.core.app.ActivityCompat;
@@ -19,6 +24,8 @@ import com.konovalov.vad.webrtc.config.SampleRate;
 import com.whispertflite.R;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InterruptedIOException;
 
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -38,6 +45,9 @@ public class Recorder {
     public static final String MSG_RECORDING = "Recording...";
     public static final String MSG_RECORDING_DONE = "Recording done...!";
     public static final String MSG_RECORDING_ERROR = "Recording error...";
+    public static final int SAMPLE_RATE_HZ = 16000;
+    private static final int POLL_TIMEOUT_MS = 100;
+    private static final long DRAIN_TIMEOUT_MS = 60_000;
 
     private final Context mContext;
     private final AtomicBoolean mInProgress = new AtomicBoolean(false);
@@ -53,6 +63,8 @@ public class Recorder {
     private VadWebRTC vad = null;
     private static final int VAD_FRAME_SIZE = 480;
 
+    private volatile ParcelFileDescriptor externalSource = null;
+
     private final Thread workerThread;
 
     public Recorder(Context context) {
@@ -65,6 +77,16 @@ public class Recorder {
 
     public void setListener(RecorderListener listener) {
         this.mListener = listener;
+    }
+
+    /**
+     * Read the next recording from the given source instead of the microphone, e.g. a pipe passed
+     * via RecognizerIntent.EXTRA_AUDIO_SOURCE. The audio must be 16 kHz mono PCM 16 bit.
+     * Must be called before {@link #start()}. The recorder takes ownership and closes the source
+     * when the recording ends.
+     */
+    public void setAudioSource(ParcelFileDescriptor source) {
+        this.externalSource = source;
     }
 
 
@@ -136,19 +158,29 @@ public class Recorder {
             }
 
             // Start recording process
+            ParcelFileDescriptor source = externalSource;
+            externalSource = null;
             try {
-                recordAudio();
+                recordAudio(source);
             } catch (Exception e) {
                 Log.e(TAG, "Recording error...", e);
                 sendUpdate(e.getMessage());
             } finally {
                 mInProgress.set(false);
+                if (source != null) {
+                    drainSource(source);
+                    closeQuietly(source);
+                }
             }
         }
     }
 
-    private void recordAudio() {
-        if (ActivityCompat.checkSelfPermission(mContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+    /**
+     * Records from the microphone, or from {@code source} if it is not null.
+     */
+    private void recordAudio(ParcelFileDescriptor source) {
+        boolean useMicrophone = source == null;
+        if (useMicrophone && ActivityCompat.checkSelfPermission(mContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             Log.d(TAG, "AudioRecord permission is not granted");
             sendUpdate(mContext.getString(R.string.need_record_audio_permission));
             return;
@@ -156,7 +188,7 @@ public class Recorder {
 
         int channels = 1;
         int bytesPerSample = 2;
-        int sampleRateInHz = 16000;
+        int sampleRateInHz = SAMPLE_RATE_HZ;
         int channelConfig = AudioFormat.CHANNEL_IN_MONO;
         int audioFormat = AudioFormat.ENCODING_PCM_16BIT;
         int audioSource = MediaRecorder.AudioSource.VOICE_RECOGNITION;
@@ -164,21 +196,27 @@ public class Recorder {
         int bufferSize = AudioRecord.getMinBufferSize(sampleRateInHz, channelConfig, audioFormat);
         if (bufferSize < VAD_FRAME_SIZE * 2) bufferSize = VAD_FRAME_SIZE * 2;
 
-        AudioManager audioManager = (AudioManager) mContext.getSystemService(Context.AUDIO_SERVICE);
-        audioManager.startBluetoothSco();
-        audioManager.setBluetoothScoOn(true);
+        AudioManager audioManager = null;
+        AudioRecord audioRecord = null;
+        if (useMicrophone) {
+            audioManager = (AudioManager) mContext.getSystemService(Context.AUDIO_SERVICE);
+            audioManager.startBluetoothSco();
+            audioManager.setBluetoothScoOn(true);
 
-        AudioRecord.Builder builder = new AudioRecord.Builder()
-                .setAudioSource(audioSource)
-                .setAudioFormat(new AudioFormat.Builder()
-                        .setChannelMask(channelConfig)
-                        .setEncoding(audioFormat)
-                        .setSampleRate(sampleRateInHz)
-                        .build())
-                .setBufferSizeInBytes(bufferSize);
+            AudioRecord.Builder builder = new AudioRecord.Builder()
+                    .setAudioSource(audioSource)
+                    .setAudioFormat(new AudioFormat.Builder()
+                            .setChannelMask(channelConfig)
+                            .setEncoding(audioFormat)
+                            .setSampleRate(sampleRateInHz)
+                            .build())
+                    .setBufferSizeInBytes(bufferSize);
 
-        AudioRecord audioRecord = builder.build();
-        audioRecord.startRecording();
+            audioRecord = builder.build();
+            audioRecord.startRecording();
+        } else {
+            Log.d(TAG, "Reading audio from external source");
+        }
 
         // Calculate maximum byte counts for 30 seconds (for saving)
         int bytesForThirtySeconds = sampleRateInHz * bytesPerSample * channels * 30;
@@ -193,12 +231,14 @@ public class Recorder {
         byte[] vadAudioBuffer = new byte[VAD_FRAME_SIZE * 2];  // One frame at 16-bit (480 samples × 2 bytes)
 
         while (mInProgress.get() && totalBytesRead < bytesForThirtySeconds) { // Save all bytes read up to 30 seconds
-            int bytesRead = audioRecord.read(audioData, 0, VAD_FRAME_SIZE * 2);
+            int bytesRead = useMicrophone
+                    ? audioRecord.read(audioData, 0, VAD_FRAME_SIZE * 2)
+                    : readFromSource(source, audioData, VAD_FRAME_SIZE * 2);
             if (bytesRead > 0) {
                 outputBuffer.write(audioData, 0, bytesRead);
                 totalBytesRead += bytesRead;
             } else {
-                Log.d(TAG, "AudioRecord error, bytes read: " + bytesRead);
+                Log.d(TAG, "Audio input ended, bytes read: " + bytesRead);
                 break;
             }
 
@@ -235,10 +275,12 @@ public class Recorder {
             vad = null;
             Log.d(TAG, "Closing VAD");
         }
-        audioRecord.stop();
-        audioRecord.release();
-        audioManager.stopBluetoothSco();
-        audioManager.setBluetoothScoOn(false);
+        if (useMicrophone) {
+            audioRecord.stop();
+            audioRecord.release();
+            audioManager.stopBluetoothSco();
+            audioManager.setBluetoothScoOn(false);
+        }
 
         // Save recorded audio data to BufferStore (up to 30 seconds)
         byte[] data = outputBuffer.toByteArray();
@@ -257,6 +299,70 @@ public class Recorder {
             fileSavedLock.notify(); // Notify that recording is finished
         }
 
+    }
+
+    /**
+     * Reads {@code length} bytes from {@code source}, like AudioRecord.read() does for the
+     * microphone, so that VAD sees the same frame timing for both inputs. Polls with a timeout
+     * so that {@link #stop()} is honoured even if the caller stops writing without closing the
+     * stream.
+     *
+     * @return the number of bytes read (less than {@code length} only at end of stream, on error
+     * or stop), or -1 if nothing was read
+     */
+    private int readFromSource(ParcelFileDescriptor source, byte[] buffer, int length) {
+        StructPollfd pollFd = new StructPollfd();
+        pollFd.fd = source.getFileDescriptor();
+        pollFd.events = (short) OsConstants.POLLIN;
+        StructPollfd[] pollFds = {pollFd};
+        int total = 0;
+        try {
+            while (total < length && mInProgress.get()) {
+                if (Os.poll(pollFds, POLL_TIMEOUT_MS) > 0) {
+                    int bytesRead = Os.read(pollFd.fd, buffer, total, length - total);
+                    if (bytesRead <= 0) break; // 0: the caller closed the stream
+                    total += bytesRead;
+                }
+            }
+        } catch (ErrnoException | InterruptedIOException e) {
+            Log.w(TAG, "Reading external audio source failed", e);
+        }
+        return total > 0 ? total : -1;
+    }
+
+    /**
+     * Discards what the caller still writes after the recording ended, until it closes the
+     * stream or {@link #DRAIN_TIMEOUT_MS} passes. Closing our end alone does not unblock the
+     * caller, because the system keeps its own copy of the descriptor, so without draining the
+     * caller's writes would block once the pipe buffer is full.
+     */
+    private static void drainSource(ParcelFileDescriptor source) {
+        StructPollfd pollFd = new StructPollfd();
+        pollFd.fd = source.getFileDescriptor();
+        pollFd.events = (short) OsConstants.POLLIN;
+        StructPollfd[] pollFds = {pollFd};
+        byte[] buffer = new byte[4096];
+        long deadline = System.currentTimeMillis() + DRAIN_TIMEOUT_MS;
+        try {
+            while (System.currentTimeMillis() < deadline) {
+                if (Os.poll(pollFds, POLL_TIMEOUT_MS) > 0
+                        && Os.read(pollFd.fd, buffer, 0, buffer.length) <= 0) {
+                    return; // the caller closed the stream
+                }
+            }
+            Log.d(TAG, "Stopped draining external audio source after timeout");
+        } catch (ErrnoException | InterruptedIOException e) {
+            Log.w(TAG, "Draining external audio source failed", e);
+        }
+    }
+
+    private static void closeQuietly(ParcelFileDescriptor source) {
+        if (source == null) return;
+        try {
+            source.close();
+        } catch (IOException e) {
+            Log.w(TAG, "Closing external audio source failed", e);
+        }
     }
 
 }

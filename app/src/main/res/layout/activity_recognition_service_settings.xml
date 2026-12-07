@@ -71,5 +71,29 @@
                 android:contentDescription="@string/simple_chinese"/>
 
         </LinearLayout>
+        <LinearLayout
+            android:id="@+id/layout_accept_audio_source"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="start">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center_vertical"
+                android:textSize="16sp"
+                android:textColor="@color/colorAccent"
+                android:text="@string/accept_audio_source" />
+
+            <CheckBox
+                android:id="@+id/accept_audio_source"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:contentDescription="@string/accept_audio_source"/>
+
+        </LinearLayout>
     </LinearLayout>
 </androidx.coordinatorlayout.widget.CoordinatorLayout>
