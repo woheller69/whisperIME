@@ -179,7 +179,7 @@ public class WhisperUtil {
 
         float[] hann = new float[fftSize];
         for (int i = 0; i < fftSize; i++) {
-            hann[i] = (float) (0.5 * (1.0 - cos(2.0 * Math.PI * i / fftSize)));
+            hann[i] = 0.5f * (1.0f - COS_TABLE[i]);
         }
 
         int nFft = 1 + fftSize / 2;
