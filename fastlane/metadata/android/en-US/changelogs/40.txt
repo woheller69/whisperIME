@@ -1,0 +1,3 @@
+Improved error handling
+Speed improvements
+Translations
