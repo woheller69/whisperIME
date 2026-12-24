@@ -24,10 +24,12 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.widget.ImageButton;
 import android.widget.ProgressBar;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.core.content.ContextCompat;
 
@@ -61,6 +63,13 @@ public class WhisperInputMethodService extends InputMethodService {
     private static boolean translate = false;
     private boolean modeAuto = false;
     private RelativeLayout layoutButtons;
+    private static final long AUTO_MODE_TIMEOUT_MS = 60000;
+    private final Runnable autoModeTimeout = () -> {  //safety net in auto mode if transcription never returns
+        Log.w(TAG, "Transcription timed out in auto mode");
+        if (mWhisper != null) mWhisper.stop();
+        processingBar.setIndeterminate(false);
+        returnToPreviousInputMethod();
+    };
 
     @Override
     public void onCreate() {
@@ -162,6 +171,10 @@ public class WhisperInputMethodService extends InputMethodService {
                         tvStatus.setVisibility(View.VISIBLE);
                         processingBar.setProgress(0);
                     });
+                    if (modeAuto) {
+                        handler.post(() -> Toast.makeText(mContext, getString(R.string.error_no_input), Toast.LENGTH_SHORT).show());
+                        returnToPreviousInputMethod();
+                    }
                 }
             }
 
@@ -309,6 +322,14 @@ public class WhisperInputMethodService extends InputMethodService {
         mWhisper.setListener(new Whisper.WhisperListener() {
             @Override
             public void onUpdateReceived(String message) {
+                if (message.equals(Whisper.MSG_PROCESSING) || message.equals(Whisper.MSG_PROCESSING_DONE)) return;
+                //transcription failed, no result will follow
+                handler.post(() -> {
+                    processingBar.setIndeterminate(false);
+                    tvStatus.setText(message);
+                    tvStatus.setVisibility(View.VISIBLE);
+                });
+                returnToPreviousInputMethod();
             }
 
             @Override
@@ -319,14 +340,30 @@ public class WhisperInputMethodService extends InputMethodService {
                     tvStatus.setVisibility(View.GONE);
                 });
 
+                if (whisperResult == null) {
+                    returnToPreviousInputMethod();
+                    return;
+                }
                 String result = whisperResult.getResult();
                 if (whisperResult.getLanguage().equals("zh")){
                     boolean simpleChinese = sp.getBoolean("simpleChinese",false);
                     result = simpleChinese ? ZhConverterUtil.toSimple(result) : ZhConverterUtil.toTraditional(result);
                 }
-                boolean commitSuccess = false;
-                if (result.trim().length() > 0) commitSuccess = getCurrentInputConnection().commitText(result.trim() + " ",1);
-                if (modeAuto && commitSuccess) handler.postDelayed(() -> switchToPreviousInputMethod(), 100); //slightly delayed, otherwise some apps, e.g. WhatsApp, do not accept the committed text (commitText on inactive InputConnection)
+                String text = result.trim();
+                if (text.isEmpty()) {
+                    if (modeAuto) handler.post(() -> Toast.makeText(mContext, getString(R.string.nothing_recognized), Toast.LENGTH_SHORT).show());
+                    returnToPreviousInputMethod();
+                    return;
+                }
+                if (commitText(text + " ") || !modeAuto) {
+                    returnToPreviousInputMethod();
+                } else {
+                    //InputConnection may not be active yet, retry once before switching back anyway
+                    handler.postDelayed(() -> {
+                        if (!commitText(text + " ")) Log.w(TAG, "commitText failed");
+                        returnToPreviousInputMethod();
+                    }, 100);
+                }
             }
         });
     }
@@ -343,13 +380,31 @@ public class WhisperInputMethodService extends InputMethodService {
             int langToken = InputLang.getIdForLanguage(InputLang.getLangList(),langCode);
             Log.d("WhisperIME","default langToken " + langToken);
             mWhisper.setLanguage(langToken);
+            if (modeAuto) {
+                handler.removeCallbacks(autoModeTimeout);
+                handler.postDelayed(autoModeTimeout, AUTO_MODE_TIMEOUT_MS);
+            }
             mWhisper.start();
+        } else {
+            handler.post(() -> processingBar.setIndeterminate(false));
+            returnToPreviousInputMethod();
         }
     }
 
     private void stopTranscription() {
         handler.post(() -> processingBar.setIndeterminate(false));
         mWhisper.stop();
+    }
+
+    private boolean commitText(String text) {
+        InputConnection inputConnection = getCurrentInputConnection();
+        return inputConnection != null && inputConnection.commitText(text, 1);
+    }
+
+    //in auto mode always go back to the previous keyboard once a recording has been handled
+    private void returnToPreviousInputMethod() {
+        handler.removeCallbacks(autoModeTimeout);
+        if (modeAuto) handler.postDelayed(this::switchToPreviousInputMethod, 100); //slightly delayed, otherwise some apps, e.g. WhatsApp, do not accept the committed text (commitText on inactive InputConnection)
     }
 
     private boolean checkRecordPermission() {
