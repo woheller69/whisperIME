@@ -28,6 +28,7 @@ import android.widget.ImageButton;
 import android.widget.ProgressBar;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.core.content.ContextCompat;
 
@@ -162,6 +163,10 @@ public class WhisperInputMethodService extends InputMethodService {
                         tvStatus.setVisibility(View.VISIBLE);
                         processingBar.setProgress(0);
                     });
+                    if (modeAuto) {
+                        handler.post(() -> Toast.makeText(mContext, getString(R.string.error_no_input), Toast.LENGTH_SHORT).show());
+                        handler.postDelayed(() -> switchToPreviousInputMethod(), 100);
+                    }
                 }
             }
 
@@ -309,6 +314,16 @@ public class WhisperInputMethodService extends InputMethodService {
         mWhisper.setListener(new Whisper.WhisperListener() {
             @Override
             public void onUpdateReceived(String message) {
+                if (message.equals(Whisper.MSG_PROCESSING) || message.equals(Whisper.MSG_PROCESSING_DONE)) return;
+                //transcription failed
+                handler.post(() -> {
+                    processingBar.setIndeterminate(false);
+                    tvStatus.setText(message);
+                    tvStatus.setVisibility(View.VISIBLE);
+                });
+                if (modeAuto) {
+                    handler.postDelayed(() -> switchToPreviousInputMethod(), 100);
+                }
             }
 
             @Override
@@ -324,9 +339,9 @@ public class WhisperInputMethodService extends InputMethodService {
                     boolean simpleChinese = sp.getBoolean("simpleChinese",false);
                     result = simpleChinese ? ZhConverterUtil.toSimple(result) : ZhConverterUtil.toTraditional(result);
                 }
-                boolean commitSuccess = false;
-                if (result.trim().length() > 0) commitSuccess = getCurrentInputConnection().commitText(result.trim() + " ",1);
-                if (modeAuto && commitSuccess) handler.postDelayed(() -> switchToPreviousInputMethod(), 100); //slightly delayed, otherwise some apps, e.g. WhatsApp, do not accept the committed text (commitText on inactive InputConnection)
+                boolean shouldExitAutoMode = result.trim().isEmpty()
+                        || getCurrentInputConnection().commitText(result.trim() + " ", 1);
+                if (modeAuto && shouldExitAutoMode) handler.postDelayed(() -> switchToPreviousInputMethod(), 100); //slightly delayed, otherwise some apps, e.g. WhatsApp, do not accept the committed text (commitText on inactive InputConnection)
             }
         });
     }
