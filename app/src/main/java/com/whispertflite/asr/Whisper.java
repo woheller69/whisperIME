@@ -136,7 +136,8 @@ public class Whisper {
                 synchronized (mWhisperEngine) {
                     whisperResult = mWhisperEngine.processRecordBuffer(mAction, mLangToken);
                 }
-                sendResult(whisperResult);
+                // Discard the result if the model was unloaded (e.g. cancelled) meanwhile
+                if (mWhisperEngine.isInitialized()) sendResult(whisperResult);
 
                 long timeTaken = System.currentTimeMillis() - startTime;
                 Log.d(TAG, "Time Taken for transcription: " + timeTaken + "ms");
