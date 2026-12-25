@@ -154,6 +154,14 @@ public class MainActivity extends AppCompatActivity {
             if (layoutTTS.getVisibility() == View.GONE) modeTTS.setChecked(false);
         });
 
+        CheckBox enterAfterDictation = findViewById(R.id.mode_enter_after_dictation);
+        enterAfterDictation.setChecked(sp.getBoolean("imeEnterAfterDictation", false));
+        enterAfterDictation.setOnCheckedChangeListener((compoundButton, isChecked) -> {
+            SharedPreferences.Editor editor = sp.edit();
+            editor.putBoolean("imeEnterAfterDictation", isChecked);
+            editor.apply();
+        });
+
         // Call the method to copy specific file types from assets to data folder
         sdcardDataFolder = this.getExternalFilesDir(null);
 
