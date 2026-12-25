@@ -24,6 +24,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.widget.ImageButton;
 import android.widget.ProgressBar;
 import android.widget.RelativeLayout;
@@ -339,11 +340,30 @@ public class WhisperInputMethodService extends InputMethodService {
                     boolean simpleChinese = sp.getBoolean("simpleChinese",false);
                     result = simpleChinese ? ZhConverterUtil.toSimple(result) : ZhConverterUtil.toTraditional(result);
                 }
-                boolean shouldExitAutoMode = result.trim().isEmpty()
-                        || getCurrentInputConnection().commitText(result.trim() + " ", 1);
+                boolean enterAfterDictation = modeAuto && sp.getBoolean("imeEnterAfterDictation", false);
+                boolean committed = !result.trim().isEmpty()
+                        && getCurrentInputConnection().commitText(enterAfterDictation ? result.trim() : result.trim() + " ", 1);
+                if (committed && enterAfterDictation) pressEnter();
+                boolean shouldExitAutoMode = result.trim().isEmpty() || committed;
                 if (modeAuto && shouldExitAutoMode) handler.postDelayed(() -> switchToPreviousInputMethod(), 100); //slightly delayed, otherwise some apps, e.g. WhatsApp, do not accept the committed text (commitText on inactive InputConnection)
             }
         });
+    }
+
+    //use the field's editor action (e.g. send, search) if it has one, otherwise a plain Enter key.
+    //Chat apps often set IME_FLAG_NO_ENTER_ACTION on multi-line boxes so that the keyboard's Enter key
+    //inserts a newline, but after dictation the intent is to send, so the action is used anyway.
+    private void pressEnter() {
+        InputConnection inputConnection = getCurrentInputConnection();
+        if (inputConnection == null) return;
+        EditorInfo editorInfo = getCurrentInputEditorInfo();
+        int action = editorInfo != null ? editorInfo.imeOptions & EditorInfo.IME_MASK_ACTION : EditorInfo.IME_ACTION_NONE;
+        if (action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
+            inputConnection.performEditorAction(action);
+        } else {
+            inputConnection.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER));
+            inputConnection.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER));
+        }
     }
 
     private void startTranscription() {
